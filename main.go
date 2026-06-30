@@ -78,7 +78,7 @@ func main() {
 		sel = layout.Columns[0][0]
 	}
 
-	m := NewModel(g, layout, sel)
+	m := NewModel(g, layout, sel, *start, *stop)
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)

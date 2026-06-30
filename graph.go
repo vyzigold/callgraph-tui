@@ -83,13 +83,15 @@ func sortUnique(s []string) []string {
 }
 
 func (g *Graph) Filter(start, stop string) *Graph {
+	// Forward BFS from start, but don't traverse past stop.
 	var reachFromStart map[string]struct{}
 	if start != "" {
-		reachFromStart = g.bfs(start, true)
+		reachFromStart = g.bfsBounded(start, true, stop)
 	}
+	// Reverse BFS from stop, but don't traverse past start.
 	var reachToStop map[string]struct{}
 	if stop != "" {
-		reachToStop = g.bfs(stop, false)
+		reachToStop = g.bfsBounded(stop, false, start)
 	}
 
 	ng := &Graph{
@@ -116,6 +118,10 @@ func (g *Graph) Filter(start, stop string) *Graph {
 		if _, ok := ng.AllNodes[caller]; !ok {
 			continue
 		}
+		// Don't keep outgoing edges from the stop node.
+		if stop != "" && caller == stop {
+			continue
+		}
 		for _, callee := range callees {
 			if _, ok := ng.AllNodes[callee]; !ok {
 				continue
@@ -125,16 +131,43 @@ func (g *Graph) Filter(start, stop string) *Graph {
 		}
 	}
 
+	// Don't keep incoming edges to the start node.
+	if start != "" {
+		delete(ng.Reverse, start)
+		for caller := range ng.Forward {
+			filtered := ng.Forward[caller][:0]
+			for _, callee := range ng.Forward[caller] {
+				if callee != start {
+					filtered = append(filtered, callee)
+				}
+			}
+			if len(filtered) == 0 {
+				delete(ng.Forward, caller)
+			} else {
+				ng.Forward[caller] = filtered
+			}
+		}
+	}
+
 	return ng
 }
 
 func (g *Graph) bfs(start string, forward bool) map[string]struct{} {
+	return g.bfsBounded(start, forward, "")
+}
+
+func (g *Graph) bfsBounded(start string, forward bool, boundary string) map[string]struct{} {
 	visited := map[string]struct{}{start: {}}
 	queue := []string{start}
 
 	for len(queue) > 0 {
 		node := queue[0]
 		queue = queue[1:]
+
+		// Include the boundary node but don't traverse past it.
+		if boundary != "" && node == boundary {
+			continue
+		}
 
 		var neighbors []string
 		if forward {
@@ -247,7 +280,60 @@ func (g *Graph) ComputeLayout() *Layout {
 		}
 	}
 
+	g.minimizeCrossings(l, maxCol)
+
 	return l
+}
+
+func (g *Graph) minimizeCrossings(l *Layout, maxCol int) {
+	for iter := 0; iter < 4; iter++ {
+		for c := 1; c <= maxCol; c++ {
+			reorderByBarycenter(l, c, g.Reverse)
+		}
+		for c := maxCol - 1; c >= 0; c-- {
+			reorderByBarycenter(l, c, g.Forward)
+		}
+	}
+}
+
+func reorderByBarycenter(l *Layout, col int, adj map[string][]string) {
+	nodes := l.Columns[col]
+	if len(nodes) <= 1 {
+		return
+	}
+
+	type nodeBC struct {
+		name string
+		bc   float64
+		idx  int
+	}
+
+	entries := make([]nodeBC, len(nodes))
+	for i, n := range nodes {
+		neighbors := adj[n]
+		sum := 0.0
+		count := 0
+		for _, nb := range neighbors {
+			if l.NodeCol[nb] != col {
+				sum += float64(l.NodeRow[nb])
+				count++
+			}
+		}
+		bc := float64(1e9)
+		if count > 0 {
+			bc = sum / float64(count)
+		}
+		entries[i] = nodeBC{n, bc, i}
+	}
+
+	sort.SliceStable(entries, func(i, j int) bool {
+		return entries[i].bc < entries[j].bc
+	})
+
+	for row, e := range entries {
+		l.Columns[col][row] = e.name
+		l.NodeRow[e.name] = row
+	}
 }
 
 func (g *Graph) FindNode(substr string) (string, bool) {
